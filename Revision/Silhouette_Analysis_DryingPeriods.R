@@ -1,25 +1,42 @@
+# R Script to investigate systematic spectral differences between two drying periods
+# Comparison of spectra of the same diet types (species + plant part) between
+# periods; permutation test at both the feature AND the full-spectrum level.
+#
+# v2: - diet taken directly from column sp (+ part), no block column needed
+#     - period derived from columns season + year (e.g. "autumn" + 2022 -> "autumn_22")
+#     - blocks (= permutation units) are formed automatically:
+#       consecutive days with the same diet
+
 rm(list = ls())
+
 library(tidyverse)
 library(cluster)
 
-##### Einstellungen ############################################################
+setwd("https://raw.githubusercontent.com/tetrao/RandomForest-classification-of-plant-parts-in-FTIR-spectra-of-fecal-samples/refs/heads/main/Revision") # Adapt path
+
+##### Settings ############################################################
+#DATA_FILE     <- "IBK_L_raw_FTIR_data.csv"   # nur EINE Datei
+ DATA_FILE   <- "FK_L_raw_FTIR_data.csv"
 REMOVE_REGION <- c(1800, 2500)
 ID_COL        <- "ID"
 PART_COL      <- "part"
-SPECIES_COL   <- "species"
 FEED_SP_COL   <- "sp"
 DATE_COL      <- "date"
-BLOCK_COL     <- "feeding_block"
-MAX_GAP_DAYS  <- 3
-RUN_LABEL     <- "comparison of drying periods"
+SEASON_COL    <- "season"     # z. B. "autumn"
+YEAR_COL      <- "year"       # z. B. 2022 oder 22
+MAX_GAP_DAYS  <- 1            # Lücke > 1 Tag beginnt einen neuen Block desselben Futters
 SEED          <- 7
 
+# Trocknungsperioden: period 1 = autumn 2022 - spring 2023; period 2 = autumn 2023 - autumn 2024
 PERIOD_MAP <- list(
   P1 = c("autumn_22", "summer_23"),
   P2 = c("autumn_23", "summer_24", "autumn_24")
 )
+# Saisons, die hier fehlen (z. B. summer_23), werden mit Warnung ausgeschlossen.
+
 N_PERM_TEST        <- 999
 MIN_IDS_PER_PERIOD <- 2
+#keep_parts         <- c("berries", "needles", "leaves")
 
 ####### Feature Aggregation ####################################################
 trapz <- function(x, y) { nx <- length(x); if (nx < 2) return(NA_real_)
@@ -59,21 +76,22 @@ band_features_one <- function(x_wn, y_abs, bands,
   unlist(unname(out))
 }
 
+# Bandfenster: identisch zur RF-Pipeline (v9) halten!
 make_default_bands <- function() list(
-  list(name = "OH_3490_3080",            lower = 3080, upper = 3490),
-  list(name = "TriGly_1750_1738",        lower = 1738, upper = 1750),
-  list(name = "Lipids_1470_1445",        lower = 1445, upper = 1470),
-  list(name = "AmideII_1580_1520",       lower = 1520, upper = 1580),
-  list(name = "AmideI_1653_1645",        lower = 1645, upper = 1653),
-  list(name = "Phenolics_1606_1600",     lower = 1600, upper = 1606),
-  list(name = "Lignin_1515_1500",        lower = 1500, upper = 1515),
-  list(name = "Cellu_1060_1050",         lower = 1050, upper = 1060),
-  list(name = "Carb_1035_1020",          lower = 1020, upper = 1035),
-  list(name = "Cellu_1011_1000",         lower = 1000, upper = 1011),
-  list(name = "Cellu_997_980",           lower = 980,  upper = 997),
-  list(name = "FructoseOx_780_773",      lower = 773,  upper = 780),
-  list(name = "Oxalate_1320_1310",       lower = 1310, upper = 1320),
-  list(name = "Tannin_1724_1716",        lower = 1716, upper = 1724),
+  list(name = "OH_3490_3080",              lower = 3080, upper = 3490),
+  list(name = "TriGly_1750_1738",          lower = 1738, upper = 1750),
+  list(name = "Lipids_1470_1445",          lower = 1445, upper = 1470),
+  list(name = "AmideI_1670_1625",          lower = 1625, upper = 1670),
+  list(name = "AmideII_1580_1520",         lower = 1520, upper = 1580),
+  list(name = "Phenolics_1606_1600",       lower = 1600, upper = 1606),
+  list(name = "Lignin_1515_1500",          lower = 1500, upper = 1515),
+  list(name = "Cellu_1060_1050",           lower = 1050, upper = 1060),
+  list(name = "Carb_1035_1020",            lower = 1020, upper = 1035),
+  list(name = "Cellu_1011_1000",           lower = 1000, upper = 1011),
+  list(name = "Cellu_997_980",             lower =  980, upper =  997),
+  list(name = "FructoseOx_780_773",        lower =  773, upper =  780),
+  list(name = "Oxalate_1320_1310",         lower = 1310, upper = 1320),
+  list(name = "Tannin_1724_1716",          lower = 1716, upper = 1724),
   list(name = "Resin_Phenolics_1495_1475", lower = 1475, upper = 1495)
 )
 
@@ -88,43 +106,72 @@ aggregate_bands_df <- function(df, meta_cols, bands = make_default_bands()) {
 }
 
 ##### Daten laden ##############################################################
-setwd("https://raw.githubusercontent.com/tetrao/RandomForest-classification-of-plant-parts-in-FTIR-spectra-of-fecal-samples/refs/heads/main/Revision") # Adapt path
-data <- read.csv("IBK_L_raw_FTIR_data.csv", header = TRUE, dec = ",",
-                 sep = ";", stringsAsFactors = FALSE)
+setwd("C:/Users/schae/Desktop/FWF Grouse/Feeding Experiment FK IBK/Revision/data")
+data <- read.csv(DATA_FILE, header = TRUE, dec = ",", sep = ";", stringsAsFactors = FALSE)
 
-keep_parts   <- c("berries", "needles", "leaves")
-drop_species <- character(0)
-data$part    <- trimws(data$part)
-data$species <- trimws(data$species)
+need <- c(ID_COL, PART_COL, FEED_SP_COL, DATE_COL, SEASON_COL, YEAR_COL)
+miss <- setdiff(need, names(data))
+if (length(miss) > 0) stop("Spalten fehlen: ", paste(miss, collapse = ", "))
 
-##### Fütterungsblöcke ########################################################
 parse_date <- function(x) {
   x <- trimws(as.character(x))
   for (f in c("%Y-%m-%d","%d.%m.%Y","%d.%m.%y","%d/%m/%Y","%Y/%m/%d","%m/%d/%Y")) {
     d <- as.Date(x, format = f); if (all(!is.na(d[x != ""]))) return(d)
   }
-  stop("Date not readable")
+  stop("Datum nicht lesbar.")
 }
-data[[BLOCK_COL]]   <- trimws(as.character(data[[BLOCK_COL]]))
-data[[FEED_SP_COL]] <- trimws(as.character(data[[FEED_SP_COL]]))
-data$.date <- parse_date(data[[DATE_COL]])
 
-blocks <- data %>%
-  distinct(ID = .data[[ID_COL]], block = .data[[BLOCK_COL]], date = .date,
-           feed_sp = .data[[FEED_SP_COL]], feed_part = .data[[PART_COL]]) %>%
-  group_by(block) %>%
-  summarise(saison = sub("_[0-9]+$", "", block[1]),
-            feed_sp = paste(unique(feed_sp), collapse = " + "),
-            feed_part = paste(unique(feed_part), collapse = " + "), .groups = "drop") %>%
-  mutate(futter = ifelse(endsWith(feed_sp, paste0("_", feed_part)) |
-                           endsWith(feed_sp, paste0(" ", feed_part)),
-                         feed_sp, paste(feed_sp, feed_part)))
+data <- data %>%
+  mutate(part    = trimws(.data[[PART_COL]]),
+         sp      = trimws(.data[[FEED_SP_COL]]),
+         .date   = parse_date(.data[[DATE_COL]]),
+         # Saison-Kürzel aus season + year: "autumn" + 2022 -> "autumn_22"
+         saison  = paste0(tolower(trimws(.data[[SEASON_COL]])), "_",
+                          sprintf("%02d", as.integer(.data[[YEAR_COL]]) %% 100)),
+         # Futter = Art + Pflanzenteil (Teil nicht doppeln, falls sp ihn schon enthält)
+         futter  = ifelse(endsWith(sp, paste0("_", part)) | endsWith(sp, paste0(" ", part)),
+                          sp, paste(sp, part)))
 
-norm_sp <- function(x) sub("\\.$", "", tolower(gsub("\\s+", " ", trimws(x))))
-is_drop <- norm_sp(data$species) %in% norm_sp(drop_species)
-data <- data[data$part %in% keep_parts & !is_drop, ]
+##### Perioden zuordnen ########################################################
+dopp <- intersect(PERIOD_MAP$P1, PERIOD_MAP$P2)
+if (length(dopp) > 0) stop("Saison in beiden Perioden: ", paste(dopp, collapse = ", "),
+                           " -> PERIOD_MAP anpassen")
+saison_map <- unlist(lapply(names(PERIOD_MAP),
+                            function(p) setNames(rep(p, length(PERIOD_MAP[[p]])), PERIOD_MAP[[p]])))
+data$periode <- unname(saison_map[data$saison])
+
+cat("Saisons in den Daten und ihre Periode:\n")
+print(as.data.frame(data %>% distinct(ID = .data[[ID_COL]], saison, periode) %>% count(saison, periode)),
+      row.names = FALSE)
+ohne <- unique(data$saison[is.na(data$periode)])
+if (length(ohne) > 0) warning("Saisons ohne Periode (werden ausgeschlossen): ", paste(ohne, collapse = ", "))
+
+##### Automatische Blöcke (Permutationseinheit) ################################
+# Je Futter: Sammeltage aufsteigend; ein neuer Block beginnt, wenn zum vorherigen
+# Sammeltag desselben Futters mehr als MAX_GAP_DAYS Tage liegen. Funktioniert auch,
+# wenn mehrere Futter parallel gefüttert wurden.
+tage <- data %>%
+  distinct(futter, periode, .date) %>%
+  arrange(futter, .date) %>%
+  group_by(futter) %>%
+  mutate(neu   = is.na(lag(.date)) | as.integer(.date - lag(.date)) > MAX_GAP_DAYS |
+           periode != lag(periode, default = first(periode)),
+         block = paste0(futter, "_b", cumsum(neu))) %>%
+  ungroup()
+data <- data %>% left_join(select(tage, futter, .date, block), by = c("futter", ".date"))
+
+# Kontrolle: automatische Blöcke vs. vorhandene Blockspalte (falls vorhanden)
+if ("feeding_block" %in% names(data)) {
+  vgl <- data %>% distinct(block, feeding_block) %>% count(block, name = "n_feeding_blocks")
+  if (any(vgl$n_feeding_blocks > 1))
+    warning("Automatische Blöcke, die mehrere feeding_blocks umfassen: ",
+            paste(vgl$block[vgl$n_feeding_blocks > 1], collapse = ", "))
+}
+
+##### Filtern ##################################################################
+data <- data %>% filter(!is.na(periode))
 stopifnot(nrow(data) > 0)
-cat("Remaining spectra:", nrow(data), "\n")
+cat("Verbleibende Spektren:", nrow(data), "\n")
 
 ##### Spektren: Artefaktregion entfernen, dann SNV ############################
 spec_cols <- grep("^X?[0-9]+([.,][0-9]+)?$", names(data), value = TRUE)
@@ -137,43 +184,45 @@ snv <- function(x) (x - mean(x, na.rm = TRUE)) / sd(x, na.rm = TRUE)
 spectra_snv <- t(apply(spectra, 1, snv))
 colnames(spectra_snv) <- paste0("wn_", wn)
 
-ID   <- as.character(data[[ID_COL]])
-part <- factor(data[[PART_COL]])
+ID <- as.character(data[[ID_COL]])
 
 ##### Band-Feature-Matrix #####################################################
-df_snv <- data.frame(ID = ID, part = part, spectra_snv, check.names = FALSE)
+df_snv <- data.frame(ID = ID, part = data$part, spectra_snv, check.names = FALSE)
 agg    <- aggregate_bands_df(df_snv, meta_cols = 1:2)
 feat   <- agg[, grepl("_height$", names(agg)), drop = FALSE]
 bad    <- vapply(feat, function(v) anyNA(v) || length(unique(v)) <= 1, logical(1))
 X_all  <- as.matrix(feat[, !bad, drop = FALSE]); storage.mode(X_all) <- "numeric"
 cat("Band-Features:", ncol(X_all), "\n")
 
-##### Perioden zuordnen #######################################################
-saison_map <- unlist(lapply(names(PERIOD_MAP),
-                            function(p) setNames(rep(p, length(PERIOD_MAP[[p]])), PERIOD_MAP[[p]])))
-blocks$periode <- unname(saison_map[blocks$saison])
+##### Proben-Info und Futter in beiden Perioden ################################
+id_info <- data %>%
+  transmute(ID = as.character(.data[[ID_COL]]), futter, periode, block, saison) %>%
+  distinct(ID, .keep_all = TRUE)
 
-id_info <- tibble(ID = ID, block = data[[BLOCK_COL]], part = as.character(part)) %>%
-  distinct(ID, .keep_all = TRUE) %>%
-  left_join(select(blocks, block, futter, periode, saison), by = "block") %>%
-  filter(!is.na(periode))
+uebersicht <- id_info %>%
+  group_by(futter, periode) %>%
+  summarise(ids = n(), bloecke = n_distinct(block), .groups = "drop") %>%
+  pivot_wider(names_from = periode, values_from = c(ids, bloecke), values_fill = 0)
+cat("\nProben und Blöcke je Futter und Periode:\n"); print(as.data.frame(uebersicht), row.names = FALSE)
 
-# Futter in beiden Perioden mit genügend Proben
-uebersicht <- id_info %>% count(futter, periode) %>%
-  pivot_wider(names_from = periode, values_from = n, values_fill = 0, names_prefix = "ids_")
 futter_beide <- uebersicht %>%
   filter(ids_P1 >= MIN_IDS_PER_PERIOD, ids_P2 >= MIN_IDS_PER_PERIOD) %>% pull(futter)
-cat("Food in both periods:", length(futter_beide), "-",
-    paste(futter_beide, collapse = ", "), "\n")
-if (length(futter_beide) == 0) stop("No food in both periods.")
+cat("\nFutter in beiden Perioden:", length(futter_beide), "-", paste(futter_beide, collapse = ", "), "\n")
+if (length(futter_beide) == 0) stop("Kein Futter in beiden Perioden.")
 
-####### Generische Analyse-Funktion (ohne Plots) ##############################
+# Anzahl möglicher Periodenzuordnungen (Permutationen der Blocklabels je Futter)
+n_zuordnungen <- id_info %>% filter(futter %in% futter_beide) %>%
+  distinct(futter, block, periode) %>% group_by(futter) %>%
+  summarise(k = choose(n(), sum(periode == "P1")), .groups = "drop") %>%
+  pull(k) %>% prod()
+cat("Mögliche Periodenzuordnungen der Blöcke:", n_zuordnungen, "\n")
+
+####### Analyse-Funktionen ####################################################
 sil_futter_g <- function(prof_mat, info, futter_vec) {
   map_dfr(futter_vec, function(fu) {
     sub <- info %>% filter(futter == fu)
     s <- silhouette(as.integer(factor(sub$periode)), dist(prof_mat[sub$ID, , drop = FALSE]))
-    tibble(futter = fu, ID = sub$ID, periode = sub$periode, block = sub$block,
-           s = s[, "sil_width"])
+    tibble(futter = fu, ID = sub$ID, periode = sub$periode, block = sub$block, s = s[, "sil_width"])
   })
 }
 period_means_g <- function(prof_mat, info, futter_vec) {
@@ -195,15 +244,16 @@ run_period_analysis <- function(X_feat, ID_vec, info, futter_vec, label) {
   cnt <- as.vector(table(ID_vec)[rownames(rowsum(X_z, ID_vec))])
   prof_mat <- (rowsum(X_z, ID_vec) / cnt)[info$ID, , drop = FALSE]
   
-  sil_obs   <- sil_futter_g(prof_mat, info, futter_vec)
+  info_beide <- info %>% filter(futter %in% futter_vec)
+  sil_obs   <- sil_futter_g(prof_mat, info_beide, futter_vec)
   obs       <- stat_mean_g(sil_obs)
-  pm_obs    <- period_means_g(prof_mat, info, futter_vec)
+  pm_obs    <- period_means_g(prof_mat, info_beide, futter_vec)
   obs_dist  <- stat_dist_g(pm_obs)
   obs_bands <- stat_bands_g(pm_obs)
   
+  # Permutation: Periodenlabels zwischen Blöcken desselben Futters vertauschen
   set.seed(SEED)
-  blk_per    <- info %>% filter(futter %in% futter_vec) %>% distinct(futter, block, periode)
-  info_beide <- info %>% filter(futter %in% futter_vec)
+  blk_per <- info_beide %>% distinct(futter, block, periode)
   perm <- map(seq_len(N_PERM_TEST), function(i) {
     bp <- blk_per %>% group_by(futter) %>% mutate(periode = sample(periode)) %>% ungroup()
     info_p <- info_beide %>% select(-periode) %>% left_join(select(bp, block, periode), by = "block")
@@ -217,18 +267,19 @@ run_period_analysis <- function(X_feat, ID_vec, info, futter_vec, label) {
   pval <- function(o, null) (1 + sum(null >= o)) / (length(null) + 1)
   
   test <- tibble(
-    statistik = c("Silhouette per reriod (within food)",
-                  "Distance of period means (within food)"),
-    beobachtet = c(obs, obs_dist),
-    null_mittel = c(mean(perm_sil), mean(perm_dist)),
-    null_q95 = c(quantile(perm_sil, 0.95), quantile(perm_dist, 0.95)),
+    ebene = label,
+    statistik = c("Silhouette nach Periode (innerhalb Futter)",
+                  "Abstand der Periodenmittelwerte (innerhalb Futter)"),
+    beobachtet    = c(obs, obs_dist),
+    null_mittel   = c(mean(perm_sil), mean(perm_dist)),
+    null_sd       = c(sd(perm_sil), sd(perm_dist)),
     p_permutation = c(pval(obs, perm_sil), pval(obs_dist, perm_dist)),
     n_futter = length(futter_vec), n_ids = nrow(sil_obs),
-    n_bloecke = n_distinct(sil_obs$block), ebene = label)
+    n_bloecke = n_distinct(sil_obs$block), n_zuordnungen = n_zuordnungen)
   print(as.data.frame(test), digits = 3, row.names = FALSE)
   
   band_diff <- map_dfr(futter_vec, function(fu) {
-    sub <- info %>% filter(futter == fu)
+    sub <- info_beide %>% filter(futter == fu)
     m1 <- colMeans(prof_mat[sub$ID[sub$periode == "P1"], , drop = FALSE])
     m2 <- colMeans(prof_mat[sub$ID[sub$periode == "P2"], , drop = FALSE])
     tibble(futter = fu, feature = colnames(prof_mat), differenz_P2_minus_P1 = m2 - m1)
@@ -242,7 +293,7 @@ run_period_analysis <- function(X_feat, ID_vec, info, futter_vec, label) {
     mutate(p_permutation = band_p[feature],
            p_bh = p.adjust(p_permutation, method = "BH")) %>%
     arrange(p_permutation, desc(abs(mittlere_differenz)))
-  cat("\nFeatures: Difference P2 - P1 (", label, ") - Top 15:\n", sep = "")
+  cat("\nFeatures: Differenz P2 - P1 (", label, ") - Top 15:\n", sep = "")
   print(as.data.frame(head(band_sum, 15)), digits = 3, row.names = FALSE)
   
   invisible(list(test = test, band_sum = band_sum))
@@ -250,9 +301,20 @@ run_period_analysis <- function(X_feat, ID_vec, info, futter_vec, label) {
 
 ##### Beide Ebenen rechnen ####################################################
 res_features <- run_period_analysis(X_all,       ID, id_info, futter_beide, "Features")
-res_vollspek <- run_period_analysis(spectra_snv, ID, id_info, futter_beide, "Full-Spectrum")
+res_vollspek <- run_period_analysis(spectra_snv, ID, id_info, futter_beide, "Vollspektrum")
 
-##### Gegenüberstellung #######################################################
-cat("\n### Comparison of both levels ###\n")
-print(as.data.frame(bind_rows(res_features$test, res_vollspek$test)),
-      digits = 3, row.names = FALSE)
+##### Gegenüberstellung und Export ############################################
+tests <- bind_rows(res_features$test, res_vollspek$test)
+cat("\n### Gegenueberstellung beider Ebenen ###\n")
+print(as.data.frame(tests), digits = 3, row.names = FALSE)
+
+ OUT_DIR <- file.path(getwd(), paste0("Periodenvergleich_", tools::file_path_sans_ext(DATA_FILE)))
+dir.create(OUT_DIR, showWarnings = FALSE)
+write.csv2(tests,                  file.path(OUT_DIR, "perioden_tests.csv"),            row.names = FALSE)
+write.csv2(res_features$band_sum,  file.path(OUT_DIR, "perioden_banden_features.csv"),  row.names = FALSE)
+write.csv2(uebersicht,             file.path(OUT_DIR, "perioden_uebersicht_futter.csv"), row.names = FALSE)
+write.csv2(tage %>% filter(futter %in% futter_beide) %>%
+             group_by(futter, periode, block) %>%
+             summarise(start = min(.date), ende = max(.date), n_tage = n(), .groups = "drop"),
+           file.path(OUT_DIR, "perioden_auto_bloecke.csv"), row.names = FALSE)
+cat("Ergebnisse gespeichert in:", OUT_DIR, "\n")
