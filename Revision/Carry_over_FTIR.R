@@ -14,10 +14,10 @@ rm(list = ls())
 library(tidyverse)
 library(lme4)
 
+setwd("https://raw.githubusercontent.com/tetrao/RandomForest-classification-of-plant-parts-in-FTIR-spectra-of-fecal-samples/refs/heads/main/Revision") # Adapt path
 
-##### Einstellungen ############################################################
+##### Settings ############################################################
 DATA_FILE     <- "IBK_L_raw_FTIR_data.csv"    
-#DATA_FILE   <- "FK_L_raw_FTIR_data.csv"
 REMOVE_REGION <- c(1800, 2500)               
 ID_COL        <- "ID"                        
 PART_COL      <- "part"
