@@ -1,4 +1,4 @@
-# R Script to investigate systematic spectral differences between two drying periods
+# R Script to investigate systematic spectral differences between two storage periods
 # Comparison of spectra of the same diet types (species + plant part) between
 # periods; permutation test at both the feature AND the full-spectrum level.
 #
