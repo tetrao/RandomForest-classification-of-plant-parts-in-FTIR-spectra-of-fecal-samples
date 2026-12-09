@@ -230,7 +230,7 @@ partition_overview <- bind_rows(partition_overview, totals)
 print(as.data.frame(partition_overview), row.names = FALSE)
 
 #### HPO config ####
-USE_HPO_BEST    <- TRUE    # TRUE = adopt best parameter combination from HPO
+USE_HPO_BEST    <- FALSE    # TRUE = adopt best parameter combination from HPO
 TIE_TOL         <- 0.005   # Tie: simpler model (larger min.node.size, smaller mtry)
 MANUAL_MTRY     <- 1       # if USE_HPO_BEST = FALSE
 MANUAL_MIN_NODE <- 2       # if USE_HPO_BEST = FALSE
