@@ -1,14 +1,5 @@
-# Revision - Nopp-Mayr et. al
-# From ingestion to egestion:
-# Benchmarking FTIR spectroscopy and microscopy for identifying plant dietary components
-# in feces from feeding trials 
 
-# R Script for Feature Aggregation and Random Forest Classification of plant parts in spectra of fecal samples 
-# including sample-grouped cross-validation for hyperparameter optimzation and variable importance analysis
-# including carryover analysis between consecutive feeding blocks (feature level and full-spectrum level)
-
-
-rm(list=ls())
+rm(list = ls())
 
 #### Packages #####
 library(ranger)
@@ -17,10 +8,8 @@ library(tidyverse)
 library(data.table)
 library(rsample)
 
-setwd("https://raw.githubusercontent.com/tetrao/RandomForest-classification-of-plant-parts-in-FTIR-spectra-of-fecal-samples/refs/heads/main/Revision") # Adapt path
-
 ##### Functions for Feature Aggregation  #####
-#Helper Functions
+# Helper functions
 trapz <- function(x, y) {
   nx <- length(x)
   if (nx < 2) return(NA_real_)
@@ -90,16 +79,16 @@ band_features_one <- function(x_wn, y_abs, bands,
   unlist(unname(out))
 }
 
-# Band Aggregates
+# Band aggregates
 make_default_bands <- function() {
   list(
     # OH
     #  list(name = "OH_3490_3080", lower = 3080, upper = 3490), # removed
     # Lipids
     list(name = "TriGly_1750_1738",   lower = 1738, upper = 1750),
-    #  list(name = "Lipids_1470_1445",   lower = 1445, upper = 1470), #removed
-    # Proteine
-    list(name = "AmideII_1580_1520",  lower = 1520, upper = 1580), 
+    #  list(name = "Lipids_1470_1445",   lower = 1445, upper = 1470), # removed
+    # Proteins
+    list(name = "AmideII_1580_1520",  lower = 1520, upper = 1580),
     list(name = "AmideI_1653_1645",   lower = 1645, upper = 1653),
     # Aromatics
     list(name = "Phenolics_1606_1600", lower = 1600, upper = 1606),
@@ -111,16 +100,16 @@ make_default_bands <- function() {
     list(name = "Cellu_997_980",      lower =  980, upper =  997),
     # Fructose
     list(name = "FructoseOx_780_773", lower =  773, upper =  780),
-    # Oxalat
-    list(name = "Oxalate_1320_1312",  lower = 1312, upper = 1320), 
-    # Tannine
+    # Oxalate
+    list(name = "Oxalate_1320_1312",  lower = 1312, upper = 1320),
+    # Tannins
     # list(name = "Tannin_1724_1716",   lower = 1716, upper = 1724), # removed
     # Resin
-    list(name = "Resin_Phenolics_1495_1475", lower = 1475, upper = 1495) 
+    list(name = "Resin_Phenolics_1495_1475", lower = 1475, upper = 1495)
   )
 }
 
-#Main Functions
+# Main function
 aggregate_bands_df <- function(df,
                                meta_cols = 1:6,
                                remove_region = c(2500, 1800),
@@ -155,19 +144,20 @@ aggregate_bands_df <- function(df,
 
 ##### Data ####
 data <- fread("https://raw.githubusercontent.com/tetrao/RandomForest-classification-of-plant-parts-in-FTIR-spectra-of-fecal-samples/refs/heads/main/Revision/IBK_L_raw_FTIR_data.csv",
-              header = TRUE, dec = ",", sep = ";", stringsAsFactors = FALSE)
-
+             header = TRUE, dec = ",", sep = ";", stringsAsFactors = FALSE)
 data <- as.data.frame(data)
 
-# Classification subset:  needles, berries, leaves
+# Classification subset: needles, berries, leaves
 keep_parts <- c("berries", "needles", "leaves")
-data <- data[trimws(data$part) %in% keep_parts, ]
-
+data$part <- trimws(data$part)
+data$sp   <- trimws(data$sp)
+data <- data[data$part %in% keep_parts, ]
 
 table(data$part)
 table(data$species)
 
 
+##### Spectra: 1) remove artefact region, 2) SNV ####
 spec_cols <- grep("^X?[0-9]+([.,][0-9]+)?$", names(data), value = TRUE)
 wn_all    <- as.numeric(gsub(",", ".", sub("^X", "", spec_cols)))
 if (anyNA(wn_all)) stop("Wavenumbers not readable: ", paste(head(spec_cols[is.na(wn_all)]), collapse = ", "))
@@ -175,21 +165,21 @@ if (anyNA(wn_all)) stop("Wavenumbers not readable: ", paste(head(spec_cols[is.na
 keep_wn   <- !(wn_all >= 1800 & wn_all <= 2500)
 spec_cols <- spec_cols[keep_wn]
 wn        <- wn_all[keep_wn]
-cat("Spectral columns after removement of artefact regions:", length(spec_cols), "\n")
+cat("Spectral columns after removal of the artefact region:", length(spec_cols), "\n")
 
 spectra <- as.matrix(data[, spec_cols]); storage.mode(spectra) <- "numeric"
 ID      <- as.character(data[["ID"]])
 
 snv <- function(x) (x - mean(x)) / sd(x)
 spectra_snv <- as.data.frame(t(apply(spectra, 1, snv)))
-colnames(spectra_snv) <- as.character(wn)  
+colnames(spectra_snv) <- as.character(wn)
 
 data_snv <- cbind(ID = ID, part = as.character(data[["part"]]), spectra_snv)
 
 ##### Aggregate Features ####
 result <- aggregate_bands_df(data_snv,
                              meta_cols     = 1:2,
-                             remove_region = NULL,    
+                             remove_region = NULL,   # already removed before SNV
                              bands         = make_default_bands())
 
 feature_cols <- grep("_height$", names(result))
@@ -202,7 +192,8 @@ part  <- as.factor(result$part)
 cat("Features:", ncol(X_all), "\n")
 
 
-##### Split Training/Testdata  #########
+##### Split Training/Test Data  #########
+# All spectra (technical replicates) of a fecal sample are kept in the same partition
 set.seed(7)
 
 id_part   <- aggregate(part ~ ID, data = result, FUN = function(x) unique(x)[1])
@@ -218,35 +209,36 @@ test_idx  <- !train_idx
 train_set <- cbind.data.frame(part = part[train_idx], X_all[train_idx, , drop = FALSE])
 test_set  <- cbind.data.frame(part = part[test_idx],  X_all[test_idx,  , drop = FALSE])
 
-partition_uebersicht <- tibble(
-  futter    = trimws(data$sp),           
+# Overview: fecal samples (IDs) and spectra per food type and partition
+partition_overview <- tibble(
+  food_type = data$sp,
   part      = as.character(part),
   ID        = result$ID,
   partition = ifelse(train_idx, "training", "test")
 ) %>%
-  group_by(part, futter, partition) %>%
-  summarise(ids = n_distinct(ID), spektren = n(), .groups = "drop") %>%
-  pivot_wider(names_from = partition, values_from = c(ids, spektren), values_fill = 0) %>%
-  select(part, futter, any_of(c("ids_training", "spektren_training", "ids_test", "spektren_test"))) %>%
-  arrange(part, futter)
+  group_by(part, food_type, partition) %>%
+  summarise(ids = n_distinct(ID), spectra = n(), .groups = "drop") %>%
+  pivot_wider(names_from = partition, values_from = c(ids, spectra), values_fill = 0) %>%
+  select(part, food_type, any_of(c("ids_training", "spectra_training", "ids_test", "spectra_test"))) %>%
+  arrange(part, food_type)
 
-summen <- partition_uebersicht %>%
+totals <- partition_overview %>%
   summarise(across(where(is.numeric), sum)) %>%
-  mutate(part = "gesamt", futter = "")
-partition_uebersicht <- bind_rows(partition_uebersicht, summen)
+  mutate(part = "total", food_type = "")
+partition_overview <- bind_rows(partition_overview, totals)
 
-print(as.data.frame(partition_uebersicht), row.names = FALSE)
+print(as.data.frame(partition_overview), row.names = FALSE)
 
 #### HPO config ####
 USE_HPO_BEST    <- TRUE    # TRUE = adopt best parameter combination from HPO
-TIE_TOL         <- 0.005   # Gleichstand: einfacheres Modell (größere min.node.size, kleineres mtry)
+TIE_TOL         <- 0.005   # Tie: simpler model (larger min.node.size, smaller mtry)
 MANUAL_MTRY     <- 1       # if USE_HPO_BEST = FALSE
 MANUAL_MIN_NODE <- 2       # if USE_HPO_BEST = FALSE
 N_TREES_FINAL   <- 1000
-MODEL_FILE      <- "RF_final_model.rds"
 
 
 #### Hyperparameter Tuning ####
+# 10-fold cross-validation on the training set, grouped by fecal sample (ID)
 train_set_cv <- cbind.data.frame(ID = result$ID[train_idx], train_set)
 set.seed(7)
 folds <- group_vfold_cv(train_set_cv, group = ID, v = 10)
@@ -255,11 +247,12 @@ tune_grid <- expand.grid(
   mtry          = c(1, 2, 5, 10),
   min.node.size = c(1, 2, 5, 10, 50)
 )
+tune_grid <- subset(tune_grid, mtry <= ncol(X_all))   # mtry cannot exceed the number of features
 
 cv_results <- tune_grid %>%
   purrr::pmap_dfr(function(mtry, min.node.size) {
     fold_accs <- map_dbl(folds$splits, function(split) {
-      train_fold <- analysis(split)   %>% select(-ID)   # ID nur für die Fold-Bildung
+      train_fold <- analysis(split)   %>% select(-ID)   # ID only used for fold assignment
       val_fold   <- assessment(split) %>% select(-ID)
       model <- ranger(dependent.variable.name = "part", data = train_fold,
                       mtry = mtry, min.node.size = min.node.size, seed = 7)
@@ -277,16 +270,16 @@ best_hp <- cv_results %>%
   slice(1)
 
 
-#### RandomForest Classification of plant parts in spectra of fecal samples ####
+#### Random Forest Classification of plant parts in spectra of fecal samples ####
 table(train_set$part)
 table(test_set$part)
 
 if (USE_HPO_BEST) {
-  final_mtry <- best_hp$mtry; final_min_node <- best_hp$min.node.size; hp_quelle <- "HPO"
+  final_mtry <- best_hp$mtry; final_min_node <- best_hp$min.node.size; hp_source <- "HPO"
 } else {
-  final_mtry <- MANUAL_MTRY;  final_min_node <- MANUAL_MIN_NODE;       hp_quelle <- "manuell"
+  final_mtry <- MANUAL_MTRY;  final_min_node <- MANUAL_MIN_NODE;       hp_source <- "manual"
 }
-cat("Final Hyperparameters (", hp_quelle, "): mtry =", final_mtry,
+cat("Final hyperparameters (", hp_source, "): mtry =", final_mtry,
     "| min.node.size =", final_min_node, "| num.trees =", N_TREES_FINAL, "\n")
 
 rf_model <- ranger(
@@ -301,43 +294,44 @@ stopifnot(rf_model$mtry == final_mtry, rf_model$min.node.size == final_min_node)
 print(rf_model)
 
 
-# Testset Prediction
+# Test set prediction (spectrum level)
 predictions <- predict(rf_model, data = test_set)
 conf_matrix <- confusionMatrix(predictions$predictions, test_set$part)
 print(conf_matrix)
 
 
-#### Perfromance on sample-level #####
-
+#### Performance at sample level #####
+# Predictions of all replicate spectra of a fecal sample are aggregated by
+# majority vote; uncertainty is estimated by a cluster bootstrap over samples.
 N_BOOT <- 2000
 
-sample_df <- tibble(ID   = result$ID[test_idx],
-                    wahr = as.character(test_set$part),
-                    pred = as.character(predictions$predictions)) %>%
-  group_by(ID, wahr) %>%
-  summarise(n_spektren = n(),
-            anteil_spektren_korrekt = mean(pred == wahr),
-            pred_sample = names(which.max(table(pred))),   
+sample_df <- tibble(ID         = result$ID[test_idx],
+                    true_class = as.character(test_set$part),
+                    pred       = as.character(predictions$predictions)) %>%
+  group_by(ID, true_class) %>%
+  summarise(n_spectra            = n(),
+            prop_spectra_correct = mean(pred == true_class),
+            pred_sample          = names(which.max(table(pred))),   # ties: alphabetically first class
             .groups = "drop")
-cat("\nTest samples:", nrow(sample_df), "| Ties in majority vote",
+cat("\nTest samples:", nrow(sample_df), "| Ties in majority vote:",
     sum(sapply(split(as.character(predictions$predictions), result$ID[test_idx]),
                function(p) sum(table(p) == max(table(p))) > 1)), "\n")
 
 cm_sample <- confusionMatrix(factor(sample_df$pred_sample, levels = levels(part)),
-                             factor(sample_df$wahr,        levels = levels(part)))
-cat("\nConfusion matrix on sample-level:\n")
+                             factor(sample_df$true_class,  levels = levels(part)))
+cat("\nConfusion matrix at sample level (rows = prediction, columns = true class):\n")
 print(cm_sample$table)
-je_klasse_probe <- data.frame(klasse = levels(part),
-                              cm_sample$byClass[, c("Sensitivity", "Precision", "F1")],
-                              row.names = NULL)
-print(je_klasse_probe, digits = 3)
+class_metrics_sample <- data.frame(class = levels(part),
+                                   cm_sample$byClass[, c("Sensitivity", "Precision", "F1")],
+                                   row.names = NULL)
+print(class_metrics_sample, digits = 3)
 
 bal_acc <- function(p, t) mean(sapply(unique(t), function(k) mean(p[t == k] == k)))
 macro_f <- function(p, t) mean(sapply(unique(t), function(k) {
   tp <- sum(p == k & t == k); fp <- sum(p == k & t != k); fn <- sum(p != k & t == k)
   if (tp == 0) 0 else 2 * tp / (2 * tp + fp + fn) }))
 
-  kappa_fn <- function(p, t) {
+kappa_fn <- function(p, t) {
   lv <- levels(part)
   tab <- table(factor(p, levels = lv), factor(t, levels = lv))
   n <- sum(tab); po <- sum(diag(tab)) / n
@@ -345,38 +339,38 @@ macro_f <- function(p, t) mean(sapply(unique(t), function(k) {
   if (pe == 1) NA_real_ else (po - pe) / (1 - pe)
 }
 
-spek_je_id <- split(tibble(wahr = as.character(test_set$part),
-                           pred = as.character(predictions$predictions)),
-                    result$ID[test_idx])
+spectra_by_id <- split(tibble(true_class = as.character(test_set$part),
+                              pred       = as.character(predictions$predictions)),
+                       result$ID[test_idx])
 
-metriken <- function(s) {
-  sp <- bind_rows(spek_je_id[s$ID])
-  c(accuracy_probe     = mean(s$pred_sample == s$wahr),
-    balanced_acc_probe = bal_acc(s$pred_sample, s$wahr),
-    macro_f1_probe     = macro_f(s$pred_sample, s$wahr),
-    kappa_probe        = kappa_fn(s$pred_sample, s$wahr),
-    accuracy_spektren  = mean(sp$pred == sp$wahr),
-    kappa_spektren     = kappa_fn(sp$pred, sp$wahr))
+metrics <- function(s) {
+  sp <- bind_rows(spectra_by_id[s$ID])
+  c(accuracy_sample     = mean(s$pred_sample == s$true_class),
+    balanced_acc_sample = bal_acc(s$pred_sample, s$true_class),
+    macro_f1_sample     = macro_f(s$pred_sample, s$true_class),
+    kappa_sample        = kappa_fn(s$pred_sample, s$true_class),
+    accuracy_spectra    = mean(sp$pred == sp$true_class),
+    kappa_spectra       = kappa_fn(sp$pred, sp$true_class))
 }
 
 set.seed(1)
-boot <- replicate(N_BOOT, metriken(sample_df[sample(nrow(sample_df), replace = TRUE), ]))
-ergebnis_probe <- data.frame(metrik = rownames(boot),
-                             beobachtet = metriken(sample_df),
-                             ci_unten = apply(boot, 1, quantile, 0.025, na.rm = TRUE),
-                             ci_oben  = apply(boot, 1, quantile, 0.975, na.rm = TRUE),
+boot <- replicate(N_BOOT, metrics(sample_df[sample(nrow(sample_df), replace = TRUE), ]))
+results_sample <- data.frame(metric   = rownames(boot),
+                             observed = metrics(sample_df),
+                             ci_lower = apply(boot, 1, quantile, 0.025, na.rm = TRUE),
+                             ci_upper = apply(boot, 1, quantile, 0.975, na.rm = TRUE),
                              row.names = NULL)
-cat("\nTest metrics with 95%-CI (Cluster-Bootstrap across samples, ", N_BOOT, " Repeats):\n", sep = "")
-print(ergebnis_probe, digits = 3)
+cat("\nTest metrics with 95% CI (cluster bootstrap over samples, ", N_BOOT, " replicates):\n", sep = "")
+print(results_sample, digits = 3)
 
 
-#### Evaluate variable importance #####
+#### Variable importance (sample-grouped cross-validation) #####
 vi_num_trees     <- N_TREES_FINAL
 vi_mtry          <- final_mtry
 vi_min_node_size <- final_min_node
 
-n_repeats <- 5     
-n_perm    <- 10    
+n_repeats <- 5    # repetitions of the grouped 10-fold cross-validation
+n_perm    <- 10   # permutations per feature and fold
 
 vi_grouped <- map_dfr(seq_len(n_repeats), function(rep) {
   set.seed(1000 + rep)
@@ -411,7 +405,8 @@ importance_summary <- vi_grouped %>%
 print(importance_summary, n = 50)
 
 
-#### Optional: SNV-normalized wavenumbers without feature aggregation ####
+#### Optional: data sets of SNV-normalized wavenumbers without feature aggregation ####
+# Same split as above; can be used to train a model on the full SNV spectra.
 X_all_r <- as.matrix(spectra_snv)
 is_constant_r <- apply(X_all_r, 2, function(v) length(unique(v[!is.na(v)])) <= 1)
 X_all_r <- X_all_r[, !is_constant_r, drop = FALSE]
@@ -419,3 +414,6 @@ X_all_r <- X_all_r[, !is_constant_r, drop = FALSE]
 train_set_r <- cbind.data.frame(part = part[train_idx], X_all_r[train_idx, , drop = FALSE])
 test_set_r  <- cbind.data.frame(part = part[test_idx],  X_all_r[test_idx,  , drop = FALSE])
 
+
+#### Session info (R and package versions) ####
+sessionInfo()
